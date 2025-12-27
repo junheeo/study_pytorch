@@ -128,9 +128,12 @@ class Block(nn.Module):
         self.sa = MultiHeadAttention(num_heads=n_head, head_size=head_size)
         self.ffwd = FeedForward(n_embd)
 
+        self.ln1 = nn.LayerNorm(n_embd)
+        self.ln2 = nn.LayerNorm(n_embd)
+
     def forward(self, x):
-        x = x + self.sa(x)
-        x = x + self.ffwd(x)
+        x = x + self.sa(self.ln1(x))
+        x = x + self.ffwd(self.ln2(x))
         return x
 
 class BigramLanguageModel(nn.Module):
@@ -152,7 +155,8 @@ class BigramLanguageModel(nn.Module):
             Block(n_embd=n_embd, n_head=4),
             Block(n_embd=n_embd, n_head=4),
             Block(n_embd=n_embd, n_head=4),
-        )
+            nn.LayerNorm(n_embd),
+        ) # 1.9968, val loss 2.0880
 
         # go from token embeddings to logits: n_embd -> vocab_size
         self.lm_head = nn.Linear(n_embd, vocab_size)
