@@ -4,7 +4,7 @@ from torch.nn import functional as F
 
 # hyperparameters
 batch_size = 32 # how many independent sequences will we process in parallel
-block_size = 8 # what is the maximum context length for predictions
+block_size = 32 # what is the maximum context length for predictions
 max_iters = 5000
 eval_interval = 500
 learning_rate = 1e-3
@@ -155,7 +155,7 @@ class BigramLanguageModel(nn.Module):
             Block(n_embd=n_embd, n_head=4),
             Block(n_embd=n_embd, n_head=4),
             Block(n_embd=n_embd, n_head=4),
-            nn.LayerNorm(n_embd),
+            nn.LayerNorm(n_embd),   # layer norm at the end of transformer
         ) # 1.9968, val loss 2.0880
 
         # go from token embeddings to logits: n_embd -> vocab_size

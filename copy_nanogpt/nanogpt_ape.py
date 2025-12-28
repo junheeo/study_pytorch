@@ -1,10 +1,11 @@
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
+import math
 
 # hyperparameters
 batch_size = 32 # how many independent sequences will we process in parallel
-block_size = 8 # what is the maximum context length for predictions
+block_size = 16 # what is the maximum context length for predictions
 max_iters = 5000
 eval_interval = 500
 learning_rate = 1e-3
@@ -87,7 +88,7 @@ class Head(nn.Module):
         v = self.value(x)
         out = wei @ v #(B,T,T) @ (B,T,C) -> (B,T,C)
         return out
-
+#step 5000: train loss 1.9815, val loss 2.0746
 class MultiHeadAttention(nn.Module):
     def __init__(self, num_heads, head_size):
         super().__init__()
@@ -136,6 +137,32 @@ class Block(nn.Module):
         x = x + self.ffwd(self.ln2(x))
         return x
 
+class AbsolutePositionalEmbedding(nn.Module):
+    def __init__(self, num_embeddings, embedding_dim):
+        super().__init__()
+        pe = torch.zeros((num_embeddings, embedding_dim))
+
+        # (num_embeddings, 1)
+        pos = torch.arange(0, num_embeddings, dtype=torch.float).unsqueeze(1)
+        # 1/(1000^(k/d_model)) = 1000^(-k/d_model)
+        # = e^(-k/d_model * ln(1000))
+        col = torch.exp(torch.arange(start=0, end=embedding_dim, step=2, dtype=torch.float) * math.log(1000.0) / embedding_dim)
+
+        pe[:, 0::2] = torch.sin(pos * col)
+        pe[:, 1::2] = torch.cos(pos * col)
+
+        # create a buffer that is not updated by gradient
+        self.register_buffer('pe', pe)
+
+    def forward(self, position_vec):
+        # position_vec.size: (T)
+        T = position_vec.shape[0]
+        #print(T)
+        print(f'self.pe[:T, :] =\n {self.pe[:T, :]}')
+        return self.pe[:T, :]
+        
+
+
 class BigramLanguageModel(nn.Module):
 
     def __init__(self):
@@ -143,7 +170,9 @@ class BigramLanguageModel(nn.Module):
         # chars are embedded as vec of dim n_embd
         self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
         # each chars in a sequence get a positional embedding
-        self.position_embedding_table = nn.Embedding(block_size, n_embd)
+        # self.position_embedding_table = nn.Embedding(block_size, n_embd)
+        # use Absolute Positional Embedding instead
+        self.ape = AbsolutePositionalEmbedding(block_size, n_embd)
         '''
         # self attention head
         self.sa_heads = MultiHeadAttention(num_heads=4, head_size=n_embd//4)
@@ -155,7 +184,7 @@ class BigramLanguageModel(nn.Module):
             Block(n_embd=n_embd, n_head=4),
             Block(n_embd=n_embd, n_head=4),
             Block(n_embd=n_embd, n_head=4),
-            nn.LayerNorm(n_embd),
+            nn.LayerNorm(n_embd),   # layer norm at the end of transformer
         ) # 1.9968, val loss 2.0880
 
         # go from token embeddings to logits: n_embd -> vocab_size
@@ -171,9 +200,11 @@ class BigramLanguageModel(nn.Module):
         
         # each chars have position [0,1,2,...,T-1] \eeq torch.arange(T)
         # positional embedding for each position is self.positional_embedding_table([0,1,2,...,T-1])
-        pos_emb = self.position_embedding_table(torch.arange(T, device=device)) # (T,C=n_embd)
+        # pos_emb = self.position_embedding_table(torch.arange(T, device=device)) # (T) -> (T,C=n_embd)
+        # # use Absolute Positional Embedding instead
+        pos_emb = self.ape(torch.arange(T, device=device))
         x = tok_emb + pos_emb # (B,T,C) + (T,C) -> (B,T,C) broadcasting
-        '''#1:27:59
+        '''
         x = self.sa_heads(x) # apply embedded chars to self attention, (B,T,C)
         
         x = self.ffwd(x) # (B,T,C), linear, relu on Channel vectors
