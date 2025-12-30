@@ -14,6 +14,7 @@ learning_rate = 1e-3
 device = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'
 eval_iters = 200
 n_embd = 512 # size of vector chars are embedded as
+num_attention_heads=[8,8]
 # --------------------------
 
 torch.manual_seed(1337)
@@ -191,8 +192,8 @@ class BigramLanguageModel(nn.Module):
         self.ffwd = FeedForward(n_embd) # (B,T,C)->(B,T,C)
         '''
         self.blocks = nn.Sequential(
-            Block(n_embd=n_embd, n_head=8),
-            Block(n_embd=n_embd, n_head=8),
+            Block(n_embd=n_embd, n_head=num_attention_heads[0]),
+            Block(n_embd=n_embd, n_head=num_attention_heads[1]),
             nn.LayerNorm(n_embd),   # layer norm at the end of transformer
         ) # 1.9968, val loss 2.0880
 
@@ -265,9 +266,10 @@ optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
 idx = torch.zeros((1,1), dtype=torch.long, device=device)
 print(decode(m.generate(idx=idx, max_new_tokens=100)[0].tolist()))
 
-params = f'''
-block1 8heads
-block2 8heads
+params = ''
+for (i, num_heads) in enumerate(num_attention_heads):
+    params += f'\nblock{i} {num_heads} heads'
+params +=f'''
 batch_size {batch_size}
 block_size {block_size}
 max_iters {max_iters}
