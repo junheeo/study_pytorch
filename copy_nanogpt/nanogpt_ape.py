@@ -3,15 +3,17 @@ import torch.nn as nn
 from torch.nn import functional as F
 import math
 
+import datetime
+
 # hyperparameters
 batch_size = 32 # how many independent sequences will we process in parallel
-block_size = 16 # what is the maximum context length for predictions
+block_size = 32 # what is the maximum context length for predictions
 max_iters = 5000
 eval_interval = 500
 learning_rate = 1e-3
-device = 'cuda' if torch.cuda.is_available() else 'cpu'
+device = 'cuda' if torch.cuda.is_available() else 'mps' if torch.backends.mps.is_available() else 'cpu'
 eval_iters = 200
-n_embd = 32 # size of vector chars are embedded as
+n_embd = 512 # size of vector chars are embedded as
 # --------------------------
 
 torch.manual_seed(1337)
@@ -38,6 +40,10 @@ def get_batch(split):
     ix = torch.randint(low=0, high=len(data)-block_size, size=(batch_size,))
     x = torch.stack([ data[i: i+block_size] for i in ix ])
     y = torch.stack([ data[i+1: i+block_size+1] for i in ix ])
+
+    # # FIX: Move the batches to the correct device (MPS/CUDA)
+    #x, y = x.to(device), y.to(device)
+    
     return x, y
 
 #       v--
@@ -52,6 +58,10 @@ def estimate_loss():
         losses = torch.zeros(eval_iters)
         for k in range(eval_iters):
             X, Y = get_batch(split)
+
+            # MOVE TO GPU HERE (Just-in-time for inference)
+            X, Y = X.to(device), Y.to(device)
+
             logits, loss = model(X, Y)
             losses[k] = loss.item()
         out[split] = losses.mean()
@@ -158,7 +168,7 @@ class AbsolutePositionalEmbedding(nn.Module):
         # position_vec.size: (T)
         T = position_vec.shape[0]
         #print(T)
-        print(f'self.pe[:T, :] =\n {self.pe[:T, :]}')
+        #print(f'self.pe[:T, :] =\n {self.pe[:T, :]}')
         return self.pe[:T, :]
         
 
@@ -168,7 +178,7 @@ class BigramLanguageModel(nn.Module):
     def __init__(self):
         super().__init__()
         # chars are embedded as vec of dim n_embd
-        self.token_embedding_table = nn.Embedding(vocab_size, n_embd)
+        self.token_embedding_table = nn.Embedding(vocab_size, n_embd, device=device)
         # each chars in a sequence get a positional embedding
         # self.position_embedding_table = nn.Embedding(block_size, n_embd)
         # use Absolute Positional Embedding instead
@@ -181,9 +191,8 @@ class BigramLanguageModel(nn.Module):
         self.ffwd = FeedForward(n_embd) # (B,T,C)->(B,T,C)
         '''
         self.blocks = nn.Sequential(
-            Block(n_embd=n_embd, n_head=4),
-            Block(n_embd=n_embd, n_head=4),
-            Block(n_embd=n_embd, n_head=4),
+            Block(n_embd=n_embd, n_head=8),
+            Block(n_embd=n_embd, n_head=8),
             nn.LayerNorm(n_embd),   # layer norm at the end of transformer
         ) # 1.9968, val loss 2.0880
 
@@ -253,9 +262,23 @@ optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
 
 
 
-idx = torch.zeros((1,1), dtype=torch.long)
+idx = torch.zeros((1,1), dtype=torch.long, device=device)
 print(decode(m.generate(idx=idx, max_new_tokens=100)[0].tolist()))
 
+params = f'''
+block1 8heads
+block2 8heads
+batch_size {batch_size}
+block_size {block_size}
+max_iters {max_iters}
+eval_interval {eval_interval}
+learning_rate {learning_rate}
+device {device}
+eval_iters {eval_iters}
+n_embd {n_embd}'''
+print(params)
+
+time_before_train = datetime.datetime.now()
 
 for iter in range(max_iters):
 
@@ -267,6 +290,9 @@ for iter in range(max_iters):
     # sample a batch of trainig data
     xb, yb = get_batch('train')
 
+    # MOVE TO GPU HERE (Just-in-time for forward pass)
+    xb, yb = xb.to(device), yb.to(device)
+
     # evaluate the loss
     logits, loss = m(xb, yb) # calling forward()
     optimizer.zero_grad(set_to_none=True) # zero out gradients from previous step
@@ -276,6 +302,8 @@ for iter in range(max_iters):
 losses = estimate_loss()
 print(f"step {max_iters}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
 
+time_after_train = datetime.datetime.now()
+print(f'training time = {time_after_train - time_before_train}')
 
 # context = [[0]] is the first word for the language model to start
 #                 generating its sentence with.
