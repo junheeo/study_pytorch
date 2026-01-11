@@ -63,12 +63,46 @@ def estimate_loss():
             # MOVE TO GPU HERE (Just-in-time for inference)
             X, Y = X.to(device), Y.to(device)
 
-            logits, loss = model(X, Y)
+            #logits, loss = model(X, Y)
+            logits, loss = m(X, Y)
             losses[k] = loss.item()
         out[split] = losses.mean()
     model.train()
     return out
 
+@torch.no_grad()
+def estimate_stats():
+    out = {}
+    model.eval()
+    for split in ['train', 'val']:
+        losses = torch.zeros(eval_iters)
+        accuracies = torch.zeros(eval_iters)
+        for k in range(eval_iters):
+            X, Y = get_batch(split) # (batch_size, block_size)
+
+            # MOVE TO GPU HERE (Just-in-time for inference)
+            X, Y = X.to(device), Y.to(device)
+
+            # logits, loss = model(X, Y)
+            logits, loss = m(X, Y)
+
+            # logits: (B*T,vocab_size)
+            # Find the token with highest score
+            predictions = torch.argmax(logits, dim=-1) # (B*T,)
+
+            targets_flat = Y.view(-1) # flatten to (batch_size*block_size)
+
+            #Compare and calculate mean accuracy
+            #(1,)
+            acc = (predictions == targets_flat).float().mean()
+
+
+            losses[k] = loss.item()
+            accuracies[k] = acc.item()
+        out[split + '_loss'] = losses.mean()
+        out[split + '_acc'] = accuracies.mean()
+    model.train()
+    return out
 
 class HeadWithSink(nn.Module):
 
@@ -174,7 +208,7 @@ class AbsolutePositionalEmbedding(nn.Module):
         pos = torch.arange(0, num_embeddings, dtype=torch.float).unsqueeze(1)
         # 1/(1000^(k/d_model)) = 1000^(-k/d_model)
         # = e^(-k/d_model * ln(1000))
-        col = torch.exp(torch.arange(start=0, end=embedding_dim, step=2, dtype=torch.float) * math.log(1000.0) / embedding_dim)
+        col = torch.exp(torch.arange(start=0, end=embedding_dim, step=2, dtype=torch.float) * -math.log(10000.0) / embedding_dim)
 
         pe[:, 0::2] = torch.sin(pos * col)
         pe[:, 1::2] = torch.cos(pos * col)
@@ -309,9 +343,14 @@ for iter in range(max_iters):
 
     # every once in a while evaluate the loss on train and val sets
     if iter % eval_interval == 0:
-        losses = estimate_loss()
-        print(f"step {iter}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
-
+        #losses = estimate_loss()
+        #print(f"step {iter}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
+        stats = estimate_stats()
+        print(f"step {iter}",
+              f"train loss {stats['train_loss']:.4f} (acc {stats['train_acc']:.2%}) ",
+              f"val loss {stats['val_loss']:.4f} (acc {stats['val_acc']:.2%})"
+              )
+        
     # sample a batch of trainig data
     xb, yb = get_batch('train')
 
@@ -324,8 +363,12 @@ for iter in range(max_iters):
     loss.backward()
     optimizer.step()
 
-losses = estimate_loss()
-print(f"step {max_iters}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
+#losses = estimate_loss()
+#print(f"step {max_iters}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
+stats = estimate_stats()
+print(f"step {max_iters}: ",
+      f"train loss {stats['train_loss']:.4f} (acc {stats['train_acc']:.2%}) ",
+      f"val loss {stats['val_loss']:.4f} (acc {stats['val_acc']:.2%})")
 
 time_after_train = datetime.datetime.now()
 print(f'training time = {time_after_train - time_before_train}')
